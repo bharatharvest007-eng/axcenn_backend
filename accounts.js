@@ -5,7 +5,7 @@
      npm run admin:list             list admin accounts
      npm run admin:remove -- NAME   remove an admin and sign out its sessions
    Uses MONGODB_URI from the environment or backend/.env, the same
-   database as the website and admin servers. The password is
+   database as the website and admin panel. The password is
    typed hidden and is never stored as text.
    ========================================================= */
 'use strict';

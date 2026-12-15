@@ -1,18 +1,21 @@
 # AXCENN backend
 
-Two Node.js servers (Express) that share one MongoDB database:
+One Node.js server (Express, MongoDB) for both the website and the admin panel.
 
-| Server | File | Local address | Job |
-| --- | --- | --- | --- |
-| Enquiry API | `server.js` | http://localhost:3001 | Receives enquiries from the website (`POST /api/enquiries`), stores and emails them |
-| Admin server | `admin-server.js` | http://localhost:4001 | Admin sign-in and enquiry management. On a live host it also serves the finished admin panel from `admin/dist` |
+- **Live:** https://axcenn-backend.onrender.com
+- **On this computer:** http://localhost:3001
+
+| Address | Used by | Job |
+| --- | --- | --- |
+| `POST /api/enquiries` | website | Checks an enquiry, stores it and emails it. Public, rate limited |
+| `/auth/...` and all other `/api/...` | admin panel | Sign-in and enquiry management. Needs a signed-in session |
 
 ```
-server.js, admin-server.js   the two servers
-accounts.js                  command-line tool for admin accounts
-scripts/run.js               starts both servers (used by npm start)
-lib/                         db, auth, enquiries (validation), rate-limit, mailer, env
-.env                         settings and secrets (never commit it)
+server.js         starts the server; website enquiries
+admin-server.js   admin sign-in and enquiry management
+accounts.js       command-line tool for admin accounts
+lib/              db, auth, enquiries (validation), rate-limit, mailer, env
+.env              settings and secrets (never commit it)
 ```
 
 ## Run locally
@@ -29,16 +32,15 @@ You need Node.js 20.19 or later.
    ```bash
    npm install
    npm run admin:set    # create your admin username and password
-   npm start            # start both servers
+   npm start            # start the server
    ```
 
-Without `MONGODB_URI` both servers start, but enquiries and admin sign-in are refused.
+Without `MONGODB_URI` the server starts, but enquiries and admin sign-in are refused.
 
 | Command | What it does |
 | --- | --- |
-| `npm start` | Starts both servers |
-| `npm run dev` | The same, and restarts a server when its code changes |
-| `npm run start:api`, `npm run start:admin` | One server only, for hosting |
+| `npm start` | Starts the server |
+| `npm run dev` | The same, and restarts it when its code changes |
 | `npm run admin:set` | Creates an admin, or resets its password (also unlocks it and signs out its sessions) |
 | `npm run admin:list` | Lists admins and when they last signed in |
 | `npm run admin:remove -- <username>` | Removes an admin |
@@ -51,36 +53,40 @@ Admin accounts are created only with these commands, never from a web page. Pass
 | --- | --- |
 | `MONGODB_URI` | **Required.** Atlas connection string. It contains the database password |
 | `MONGODB_DB` | Database name. The default is `axcenn` |
-| `API_PORT`, `ADMIN_PORT` | The defaults are the host's `PORT`, or 3001 and 4001 |
+| `PORT` | The default is 3001. Leave it out on hosts that set it themselves |
 | `NODE_ENV` | `development` on your computer, `production` on live hosts. Production makes cookies HTTPS-only and turns on HSTS |
 | `TRUST_PROXY` | `1` behind a proxy or load balancer (Render, Railway, nginx), otherwise `0` |
 | `SITE_ORIGINS` | Websites allowed to send enquiries, separated by commas. The default is the live domain, with and without `www`. Outside production, any localhost address is also allowed |
+| `ADMIN_ORIGINS` | Addresses where the admin panel is hosted, separated by commas. The default is https://admin.axcennconsulting.com. Not needed for the panel on your own computer |
 | `SESSION_HOURS`, `SESSION_IDLE_MINUTES` | Longest admin session (default 8 hours) and sign-out after inactivity (default 60 minutes) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Account used to email each new enquiry. `SMTP_SECURE=true` forces TLS (it is automatic on port 465) |
 | `NOTIFY_EMAIL` | Where enquiries are emailed. The default is admin@axcennconsulting.com |
 
 Every enquiry is stored first, then emailed with the enquirer as Reply-To. If email is off or fails, the enquiry is still kept and shown in the admin panel.
 
-## Deploy
+## Deploy on Render
 
-Use a long-running Node.js host such as Render, Railway, Fly.io or a VPS. Create one service for each server, with the folder that contains `backend/` and `admin/` as the root directory:
+| Setting | Value |
+| --- | --- |
+| Root Directory | `backend` |
+| Build Command | `npm install` |
+| Start Command | `npm start` |
 
-| Service | Build command | Start command | Example address |
-| --- | --- | --- | --- |
-| Enquiry API | `cd backend && npm install` | `cd backend && npm run start:api` | `api.axcennconsulting.com` |
-| Admin panel | `cd admin && npm install --include=dev && npm run build && cd ../backend && npm install` | `cd backend && npm run start:admin` | `admin.axcennconsulting.com` |
+Environment variables: `MONGODB_URI`, `TRUST_PROXY=1`, and the `SMTP_*` variables for enquiry emails. Do not set `PORT`: Render sets it. In Atlas → **Network Access**, allow the service's outbound IP addresses.
 
-- Set `MONGODB_URI`, `NODE_ENV=production` and `TRUST_PROXY=1` on both, and the `SMTP_*` variables on the enquiry API. Leave `API_PORT` and `ADMIN_PORT` unset if the host sets `PORT`.
-- Serve both over HTTPS.
-- In Atlas → **Network Access**, allow the host's outbound IP addresses.
-- If the website runs on another address, such as a Vercel preview, add it to `SITE_ORIGINS`.
+Before launch:
 
-Before launch, submit a test enquiry and confirm that it arrives in the inbox and in the admin panel.
+- Set `NODE_ENV=production`. Localhost websites can then no longer send enquiries, unless you add `http://localhost:3000` to `SITE_ORIGINS`.
+- Add the address of the hosted website to `SITE_ORIGINS`, and the address of the hosted admin panel to `ADMIN_ORIGINS`.
+- Render's free services sleep after 15 minutes without traffic and take about a minute to wake. A paid instance avoids that wait for visitors.
+- Submit a test enquiry and confirm that it arrives in the inbox and in the admin panel.
+
+**Create an admin for the live database:** put the same `MONGODB_URI` (and `MONGODB_DB`, if you set it) that Render uses into `.env` on your computer, then run `npm run admin:set`.
 
 ## Security notes
 
 - **Sessions:** a random token in an HttpOnly, SameSite=Strict cookie. The database stores only its hash. To sign every admin out, delete the documents in `admin_sessions`.
 - **Brute force:** 5 failed sign-ins per IP address per 15 minutes. After 8 wrong passwords an account locks for 15 minutes.
-- **Cross-site requests:** admin changes must come from the panel's own address and carry its custom header.
+- **Cross-site requests:** admin changes must come from this server's address or one in `ADMIN_ORIGINS`, and carry the panel's custom header. Only websites in `SITE_ORIGINS` can send enquiries from a browser.
 - **Spam:** the enquiry form has a hidden honeypot field and a limit of 10 enquiries per IP address per hour.
-- **Admin page:** strict Content-Security-Policy, no framing, not indexed by search engines.
+- **Visitor addresses:** on Render, limits use the address reported by Cloudflare, which visitors cannot fake.

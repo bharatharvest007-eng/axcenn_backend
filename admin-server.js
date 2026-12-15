@@ -1,9 +1,9 @@
 /* =========================================================
-   AXCENN CONSULTING — admin server
-   Serves the React admin panel (built from admin/) and its API, on its own port
-   (ADMIN_PORT, default 4001) or its own domain in production,
-   e.g. admin.axcennconsulting.com. Shares the MongoDB database
-   with the enquiry API (server.js).
+   AXCENN CONSULTING — admin routes
+   Sign-in and enquiry management for the React admin panel (admin/).
+   server.js runs these on the same address as the enquiry API. If
+   admin/dist has been built next to this folder, the panel itself is
+   served here too.
 
    Security
    - Accounts are created only from the command line (npm run admin:set);
@@ -14,8 +14,9 @@
      (Secure + __Host- prefix in production); only a hash is stored.
      Absolute lifetime SESSION_HOURS (8), idle timeout
      SESSION_IDLE_MINUTES (60).
-   - State-changing requests need a custom header and a same-origin
-     Origin header (CSRF defence on top of SameSite).
+   - State-changing requests need a custom header and an Origin that is
+     this server or listed in ADMIN_ORIGINS (CSRF defence on top of
+     SameSite).
    - Strict Content-Security-Policy, no caching, not indexable.
    ========================================================= */
 'use strict';
@@ -23,17 +24,18 @@
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
-require('./lib/env').loadEnv();
 
 const { getDb, mongoConfigured, toObjectId } = require('./lib/db');
 const { INDUSTRIES, STATUSES, clean, toAdminJson } = require('./lib/enquiries');
-const { rateLimiter } = require('./lib/rate-limit');
+const { rateLimiter, clientIp } = require('./lib/rate-limit');
 const auth = require('./lib/auth');
 
-const PORT = Number(process.env.ADMIN_PORT || process.env.PORT) || 4001;   // hosts such as Render set PORT
 const PROD = process.env.NODE_ENV === 'production';
 const SESSION_HOURS = Number(process.env.SESSION_HOURS) || 8;
 const IDLE_MINUTES = Number(process.env.SESSION_IDLE_MINUTES) || 60;
+// Addresses where the admin panel is hosted, when that is not this server's own address.
+const ADMIN_ORIGINS = (process.env.ADMIN_ORIGINS || 'https://admin.axcennconsulting.com')
+  .split(',').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean);
 const COOKIE = PROD ? '__Host-axcenn_admin' : 'axcenn_admin';
 const UI_DIR = path.join(__dirname, '..', 'admin', 'dist');   // created by `npm run build` in admin/
 const UI_PAGE = path.join(UI_DIR, 'index.html');
@@ -84,14 +86,15 @@ async function currentSession(req) {
 function sameOrigin(req, res, next) {
   if (req.method === 'GET' || req.method === 'HEAD') return next();
   const origin = req.get('origin');
-  if (origin && origin !== `${req.protocol}://${req.get('host')}`) return res.status(403).json({ ok: false, error: 'Forbidden.' });
+  const ownAddress = origin && URL.canParse(origin) && new URL(origin).host === req.get('host');
+  if (origin && !ownAddress && !ADMIN_ORIGINS.includes(origin)) return res.status(403).json({ ok: false, error: 'Forbidden.' });
   if (req.get('X-Requested-With') !== 'axcenn-admin') return res.status(403).json({ ok: false, error: 'Forbidden.' });
   next();
 }
 
 /* ---------------- configuration check ---------------- */
 if (!mongoConfigured()) {
-  app.use((req, res) => res.status(503).json({ ok: false, error: 'The database is not connected yet. Add MONGODB_URI to backend/.env, then restart the backend.' }));
+  app.use((req, res) => res.status(503).json({ ok: false, error: 'The database is not connected yet. Set MONGODB_URI for the backend, then restart it.' }));
 }
 
 /* ---------------- admin panel (React, admin/dist) ---------------- */
@@ -101,7 +104,7 @@ app.get('/favicon.png', (req, res) => res.sendFile(path.join(UI_DIR, 'favicon.pn
 app.get('/robots.txt', (req, res) => res.type('text').send('User-agent: *\nDisallow: /\n'));
 app.get('/', (req, res) => {
   res.set('Cache-Control', 'no-store');
-  if (!fs.existsSync(UI_PAGE)) return res.status(503).type('text').send('The admin panel has not been built yet. Run `npm run build` in the admin folder.');
+  if (!fs.existsSync(UI_PAGE)) return res.json({ ok: true, service: 'AXCENN backend' });   // the panel is hosted elsewhere
   res.sendFile(UI_PAGE);
 });
 app.get(['/login', '/admin', '/dashboard'], (req, res) => res.redirect(302, '/'));
@@ -111,7 +114,7 @@ const loginLimiter = rateLimiter('admin-login', 5, 15 * 60 * 1000);   // 5 faile
 
 app.post('/auth/login', sameOrigin, express.json({ limit: '2kb' }), wrap(async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  const ip = req.ip || 'unknown';
+  const ip = clientIp(req);
   if (await loginLimiter.tooMany(ip)) return res.status(429).json({ ok: false, error: 'Too many failed attempts. Please wait 15 minutes and try again.' });
   const { username = '', password = '' } = req.body || {};
   const db = await getDb();
@@ -242,16 +245,3 @@ app.use((err, req, res, next) => {   // eslint-disable-line no-unused-vars
 });
 
 module.exports = app;
-
-if (require.main === module) {
-  // Without a database the server still starts, so the panel can say what is missing.
-  Promise.resolve(mongoConfigured() ? getDb().then(auth.listAdmins) : null)
-    .then(admins => {
-      app.listen(PORT, () => {
-        console.log(`AXCENN admin server running at http://localhost:${PORT}`);
-        if (!admins) console.log('Database: NOT CONFIGURED: set MONGODB_URI in backend/.env. Nobody can sign in until then.');
-        else if (!admins.length) console.log('No admin account yet. Create one with:  npm run admin:set');
-      });
-    })
-    .catch(err => { console.error('Could not connect to MongoDB:', err.message); process.exit(1); });
-}
