@@ -1,0 +1,24 @@
+{
+  "name": "axcenn-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AXCENN CONSULTING enquiry API and admin server (Express + MongoDB)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node scripts/run.js",
+    "dev": "node scripts/run.js --watch",
+    "start:api": "node server.js",
+    "start:admin": "node admin-server.js",
+    "admin:set": "node accounts.js set",
+    "admin:list": "node accounts.js list",
+    "admin:remove": "node accounts.js remove"
+  },
+  "dependencies": {
+    "express": "^4.22.3",
+    "mongodb": "^6.22.0",
+    "nodemailer": "^7.0.13"
+  },
+  "engines": {
+    "node": ">=20.19"
+  }
+}
